@@ -1,0 +1,18 @@
+# 核心数值计算与几何处理
+numpy>=1.23.0
+scipy>=1.10.0
+scikit-learn>=1.2.0
+opencv-python>=4.8.0
+open3d>=0.17.0
+plyfile>=1.0.0
+matplotlib>=3.7.0
+Pillow>=9.5.0
+PyYAML>=6.0
+tqdm>=4.65.0
+
+# 深度学习与视觉分割（需额外安装 GroundingDINO 与 segment_anything）
+torch>=2.0.0
+torchvision>=0.15.0
+
+# LLM / VLM 语义查询客户端（兼容 Ollama / OpenAI API）
+openai>=1.0.0

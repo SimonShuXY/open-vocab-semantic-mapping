@@ -1,0 +1,42 @@
+# Python 字节码与缓存
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+
+# 虚拟环境
+.venv/
+venv/
+env/
+
+# IDE 与系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 模型权重、大体积数据与运行输出
+*.pth
+*.pt
+*.ckpt
+*.onnx
+*.engine
+*.pcd
+*.ply
+*.bag
+*.db3
+data/
+data_0/
+outputs/
+checkpoints/
+weights/
+third_party/
+
+# ROS2 编译产物
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/

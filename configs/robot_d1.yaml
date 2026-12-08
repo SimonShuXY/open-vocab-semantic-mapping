@@ -1,0 +1,134 @@
+# ==============================================================================
+# 四轮足机器人（双侧鱼眼相机 + 激光雷达）语义建图默认配置文件
+# 说明：所有路径、内外参、阈值与类别字典统一在此管理，避免代码硬编码。
+# ==============================================================================
+
+# 1. 模型与推理设备配置
+model:
+  # GroundingDINO 模型配置文件与权重路径
+  dino_config: "./third_party/Grounded-Segment-Anything/GroundingDINO/groundingdino/config/GroundingDINO_SwinT_OGC.py"
+  dino_checkpoint: "./checkpoints/groundingdino_swint_ogc.pth"
+  # SAM 模型版本（vit_b / vit_l / vit_h）与权重路径
+  sam_version: "vit_h"
+  sam_checkpoint: "./checkpoints/sam_vit_h_4b8939.pth"
+  use_sam_hq: false
+  sam_hq_checkpoint: null
+  # 可选：若 GroundingDINO / segment_anything 未通过 pip 安装，可指定第三方源码根目录
+  third_party_root: null
+  # 检测与文本匹配置信度阈值
+  box_threshold: 0.45
+  text_threshold: 0.40
+  # 图像检测框中心点有效 ROI 区域 [x1, y1, x2, y2]（用于过滤车身遮挡及鱼眼边缘畸变区）
+  # 设为 null 则关闭 ROI 裁剪
+  roi: [40, 200, 760, 690]
+  # 推理设备："auto" 自动优先选择 cuda:0，否则回退 cpu
+  device: "auto"
+
+# 2. 数据路径配置
+data:
+  # 全局静态激光点云路径（支持 .pcd / .ply）
+  pointcloud_path: "./data/map/global_map.pcd"
+  # 里程计 TF 文本目录（每帧一个以时间戳命名的 .txt 文件）
+  pose_dir: "./data/export/_tf"
+  # 左/右鱼眼相机图像目录（以时间戳命名的 .jpg 文件）
+  left_image_dir: "./data/export/_tower_camera_left_jpeg"
+  right_image_dir: "./data/export/_tower_camera_right_jpeg"
+  # 相机标定文件（鱼眼 calibration.json 或 ScanNet 针孔内参 txt）
+  calibration_path: "./data/info/calibration.json"
+  # 中间 2D 分割掩码与原图缓存目录
+  output_mask_dir: "./outputs/masks"
+  # 最终语义点云、实例信息与代表视角输出目录
+  output_result_dir: "./outputs/semantic_map"
+  # 是否在运行前清空上述两个输出目录
+  clean_output_dirs: true
+
+# 3. 相机模型与外参标定配置
+camera:
+  # 相机成像模型："fisheye"（鱼眼畸变模型）或 "pinhole"（针孔模型）
+  model_type: "fisheye"
+  # 是否启用右侧鱼眼相机参与融合（默认关闭，保持与原始单侧流程一致）
+  use_right_camera: false
+  # 相机内参缩放系数（若输入图像相较标定原始分辨率缩小至 1/4，则填 0.25）
+  # 设为 null 时将根据实际图像宽/高与 calibration.json 原始分辨率自动计算比例
+  intrinsic_scale: 0.25
+  # 图像与位姿时间戳匹配允许的最大时间差（单位与文件名时间戳一致，例如纳秒；设为 null 则不限）
+  max_time_diff: null
+
+  # 机器人底盘到激光雷达的外参变换（由四元数 [x, y, z, w] 与平移 [tx, ty, tz] 定义 T_lidar_base，代码内部取逆得 base -> lidar）
+  base_to_lidar:
+    quaternion_xyzw: [-0.0066858, 0.178615, 0.0, 0.983896]
+    translation_xyz: [0.0, 0.0, 0.0]
+    invert: true
+
+  # 激光雷达到左鱼眼相机的外参矩阵 T_cam_lidar（旋转矩阵 3x3 + 平移向量 3）
+  lidar_to_left_cam:
+    rotation:
+      - [0.837668, -0.456608, 0.299701]
+      - [0.336801, -0.000141, -0.941576]
+      - [0.429974, 0.889668, 0.153668]
+    translation: [0.029817, -0.068006, -0.027372]
+
+  # 激光雷达到右鱼眼相机的外参矩阵（启用 use_right_camera 时请填入实际标定值）
+  lidar_to_right_cam:
+    rotation:
+      - [1.0, 0.0, 0.0]
+      - [0.0, 1.0, 0.0]
+      - [0.0, 0.0, 1.0]
+    translation: [0.0, 0.0, 0.0]
+
+# 4. 关键帧筛选、融合与聚类后处理超参数
+mapping:
+  # 里程计关键帧触发阈值：平移 > 0.2m 或 旋转 > 5.0° 时执行语义分割与投影
+  trans_threshold: 0.2
+  rot_threshold_deg: 5.0
+  # 是否对 2D 语义掩码做形态学腐蚀（去掉边缘深度跳变噪声，默认关闭保持原行为）
+  enable_mask_erosion: false
+  erosion_kernel_size: 5
+  erosion_iterations: 1
+  # 单帧 2D 连通域最小投影点数阈值（低于此值的碎片区域不参与投票）
+  component_min_points: 200
+  # 地面高度阈值：z <= floor_z_threshold 的点归类为 floor（1）
+  floor_z_threshold: -0.6
+  # 全局语义点云 3D DBSCAN 小簇去噪参数
+  filter_dbscan_eps: 0.3
+  filter_dbscan_min_samples: 100
+  filter_min_cluster_size: 200
+  # 前景目标 3D 实例提取的 DBSCAN 参数
+  instance_dbscan_eps: 0.3
+  instance_dbscan_min_points: 100
+  # 每个 3D 实例保存的代表性视角图像数量 Top-K
+  representative_top_k: 3
+  # 建图完成后是否弹出 Open3D 3D 可视化窗口
+  visualize: true
+
+# 5. 语义类别字典配置
+semantics:
+  # 类别名 -> 离散语义标签值（0 固定为背景，1 为地面，2 为墙面）
+  name_to_value:
+    background: 0
+    floor: 1
+    wall: 2
+    desk: 3
+    chair: 4
+    red fire box: 5
+    television: 6
+    black cabinet: 7
+    door: 8
+    people: 9
+  # 构建 GroundingDINO 文本提示时跳过的类别值（默认跳过 background 和 floor）
+  prompt_exclude_values: [0, 1]
+  # 2D 连通域深度过滤时跳过的结构类别值（background / floor / wall）
+  depth_filter_exclude_values: [0, 1, 2]
+  # 提取 3D 实例包围盒时跳过的类别值（仅提取需要导航/查询的前景目标物体）
+  instance_exclude_values: [0, 1, 2, 3, 8, 9]
+
+# 6. 语义查询与本地大模型（Ollama）配置
+query:
+  object_info_path: "./outputs/semantic_map/objectInfo.json"
+  semantic_ply_path: "./outputs/semantic_map/semanticply.ply"
+  grid_resolution: 0.1
+  grid_padding: 1.0
+  llm_base_url: "http://localhost:11434/v1/"
+  llm_api_key: "ollama"
+  llm_model: "llama3.2-vision"
+  vlm_model: "llama3.2-vision"

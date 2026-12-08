@@ -1,0 +1,95 @@
+# ==============================================================================
+# ScanNet 离线 RGB-D 数据集（针孔相机模型）语义建图配置模板
+# ==============================================================================
+
+model:
+  dino_config: "./third_party/Grounded-Segment-Anything/GroundingDINO/groundingdino/config/GroundingDINO_SwinT_OGC.py"
+  dino_checkpoint: "./checkpoints/groundingdino_swint_ogc.pth"
+  sam_version: "vit_h"
+  sam_checkpoint: "./checkpoints/sam_vit_h_4b8939.pth"
+  use_sam_hq: false
+  sam_hq_checkpoint: null
+  third_party_root: null
+  box_threshold: 0.35
+  text_threshold: 0.30
+  roi: null
+  device: "auto"
+
+data:
+  pointcloud_path: "./data/scannet/scene0000_00/scene0000_00_vh_clean_2.ply"
+  pose_dir: "./data/scannet/scene0000_00/pose"
+  left_image_dir: "./data/scannet/scene0000_00/color"
+  right_image_dir: null
+  calibration_path: "./data/scannet/scene0000_00/intrinsic/intrinsic_color.txt"
+  output_mask_dir: "./outputs/scannet_masks"
+  output_result_dir: "./outputs/scannet_semantic_map"
+  clean_output_dirs: true
+
+camera:
+  model_type: "pinhole"
+  use_right_camera: false
+  intrinsic_scale: 1.0
+  max_time_diff: null
+  base_to_lidar:
+    quaternion_xyzw: [0.0, 0.0, 0.0, 1.0]
+    translation_xyz: [0.0, 0.0, 0.0]
+    invert: false
+  lidar_to_left_cam:
+    rotation:
+      - [1.0, 0.0, 0.0]
+      - [0.0, 1.0, 0.0]
+      - [0.0, 0.0, 1.0]
+    translation: [0.0, 0.0, 0.0]
+  lidar_to_right_cam:
+    rotation:
+      - [1.0, 0.0, 0.0]
+      - [0.0, 1.0, 0.0]
+      - [0.0, 0.0, 1.0]
+    translation: [0.0, 0.0, 0.0]
+
+mapping:
+  trans_threshold: 0.2
+  rot_threshold_deg: 5.0
+  enable_mask_erosion: false
+  erosion_kernel_size: 5
+  erosion_iterations: 1
+  component_min_points: 200
+  floor_z_threshold: 0.05
+  filter_dbscan_eps: 0.3
+  filter_dbscan_min_samples: 100
+  filter_min_cluster_size: 200
+  instance_dbscan_eps: 0.3
+  instance_dbscan_min_points: 100
+  representative_top_k: 3
+  visualize: true
+
+semantics:
+  name_to_value:
+    background: 0
+    wall: 1
+    floor: 2
+    window: 3
+    bed: 4
+    chair: 5
+    sofa: 6
+    desk: 7
+    door: 8
+    bookshelf: 9
+    picture: 10
+    counter: 11
+    curtain: 12
+    refrigerator: 13
+    toilet: 14
+  prompt_exclude_values: [0]
+  depth_filter_exclude_values: [0, 1, 2]
+  instance_exclude_values: [0, 1, 2]
+
+query:
+  object_info_path: "./outputs/scannet_semantic_map/objectInfo.json"
+  semantic_ply_path: "./outputs/scannet_semantic_map/semanticply.ply"
+  grid_resolution: 0.1
+  grid_padding: 1.0
+  llm_base_url: "http://localhost:11434/v1/"
+  llm_api_key: "ollama"
+  llm_model: "llama3.2-vision"
+  vlm_model: "llama3.2-vision"
