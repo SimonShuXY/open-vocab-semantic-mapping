@@ -1,0 +1,135 @@
+# ==============================================================================
+# 路线 B：在线单帧点云增量精准建图配置（室内 RGB-D：ScanNet v2 / Replica）
+# 核心约束：全程严格不读取全局点云，仅逐帧消费 (RGB_t, LocalPointCloud_t, Pose_t)
+# ==============================================================================
+
+# 1. 数据集与流式回放配置
+dataset:
+  # 数据集类型："synthetic" | "scannet" | "replica" | "semantickitti" | "nuscenes"
+  name: "scannet"
+  scene_dir: "./data/scannet/scene0000_00"
+  # 帧抽样步长（1 表示逐帧输入，5 表示每隔 5 帧读取一帧）
+  frame_stride: 5
+  # 调试时限制最大处理帧数，null 表示处理整个序列
+  max_frames: null
+  # 深度图缩放因子（ScanNet 默认毫米存储 -> 1000.0；Replica 通常为 6553.5 或 1000.0）
+  depth_scale: 1000.0
+  # 深度反投影像素降采样步长（2 表示每 2x2 像素采样 1 点，提升在线帧率）
+  depth_pixel_stride: 2
+  # 室内虚拟稀疏 LiDAR 仿真线束数（设为 16 / 32 / 64 可模拟稀疏雷达，null 表示保持原始深度点云）
+  simulate_sparse_beams: null
+
+# 2. 在线 2D 开放词汇实例分割前端配置
+perception:
+  # 后端类型："synthetic" | "cached" | "hf_grounding_sam" | "yolo_world_sam"
+  backend: "hf_grounding_sam"
+  # 免 C++ 编译 HuggingFace GroundingDINO 与 SAM 2 模型标识（适配 Colab / 4090 / 5090）
+  dino_model_id: "IDEA-Research/grounding-dino-tiny"
+  sam_model_id: "facebook/sam2.1-hiera-small"
+  # YOLO-World / YOLOE 权重名（backend="yolo_world_sam" 时生效）
+  yolo_world_weights: "yolov8s-worldv2.pt"
+  # 可选 2D 掩码缓存目录：启用后首次推理落盘 .npz，二次调参秒级复用
+  mask_cache_dir: "./outputs/online_cache/masks"
+  box_threshold: 0.35
+  text_threshold: 0.30
+  nms_iou_threshold: 0.50
+  device: "auto"
+  use_fp16: true
+
+# 3. 里程计关键帧门控配置
+keyframe:
+  trans_threshold: 0.15
+  rot_threshold_deg: 5.0
+
+# 4. 单帧点云前置几何净化配置（Stage B2）
+cleaner:
+  # 有效测距范围（米），舍弃过近畸变点与过远高噪声点
+  min_range: 0.3
+  max_range: 4.5
+  # 单帧前置地面剥离（法向量约束 RANSAC）
+  enable_ground_removal: true
+  ground_ransac_dist: 0.04
+  ground_ransac_iters: 150
+  ground_normal_cos_thresh: 0.90  # 约 cos(25°)
+  ground_z_percentile: 25.0       # 优先在最低 25% 高度带中拟合地面
+  # 2D 掩码向内腐蚀像素（切掉前景边缘深度跳变区）
+  mask_erosion_px: 3
+  # 单帧实例点云 MAD 深度主峰过滤阈值：|d - median| <= max(mad_scale * MAD, min_mad_tol)
+  depth_mad_scale: 3.5
+  depth_min_tol: 0.35
+  # 单帧主连通簇提取参数
+  cluster_voxel_size: 0.08
+  min_obs_points: 25
+  # 图像边缘截断判定留白（像素）
+  border_margin_px: 8
+
+# 5. 双层对象中心地图与 Raycasting 配置（Stage B3）
+map:
+  # 底层稀疏背景体素尺寸（米）
+  bg_voxel_size: 0.05
+  # 上层独立实例体素尺寸（米）
+  instance_voxel_size: 0.03
+  # 启用 3D DDA Raycasting 自由空间雕刻（自动清除动态行人/移走物体残影）
+  enable_raycasting: true
+  raycast_max_rays: 400
+  raycast_hit_log_odds: 0.85
+  raycast_miss_log_odds: -0.45
+  # 周期性维护（碎片吸收 & 断层分裂）执行间隔（关键帧数）
+  maintenance_interval: 15
+  merge_voxel_overlap_thresh: 0.55
+  split_min_cluster_voxels: 25
+
+# 6. 多线索匈牙利关联与三重防粘连门控（Stage B4）
+association:
+  # 综合相似度权重：几何体素重合 + 视觉特征余弦 + 语义一致性
+  weight_geo: 0.55
+  weight_vis: 0.25
+  weight_sem: 0.20
+  # 体素近邻匹配膨胀容差（格数，1 表示 27-邻域）
+  voxel_neighbor_dilation: 1
+  min_match_score: 0.30
+  # 护栏 1：启用同帧 2D 共视排斥约束（Cannot-Link）
+  enable_cannot_link: true
+  cannot_link_max_mask_iou: 0.10
+  # 护栏 2：合并体积暴增门控（防止相邻物体滚雪球粘连）
+  max_volume_growth_ratio: 1.85
+
+# 7. 加权贝叶斯语义更新与三态生命周期管理（Stage B5）
+lifecycle:
+  # 观测权重公式：w = conf * exp(-depth_decay * d) * border_weight
+  depth_decay_alpha: 0.25
+  border_truncated_weight: 0.40
+  # Tentative -> Confirmed 晋升门槛
+  confirm_min_obs: 3
+  confirm_min_voxels: 20
+  confirm_min_parallax: 0.08
+  # 长时间未复现的 Tentative 鬼影清理周期（关键帧数）
+  prune_tentative_age: 10
+  # 动态物体残影判定阈值：实例体素被后续射线穿透为自由空间的比例超过该值即清理
+  dynamic_free_ratio_thresh: 0.55
+
+# 8. 语义类别字典配置
+semantics:
+  name_to_value:
+    background: 0
+    floor: 1
+    wall: 2
+    desk: 3
+    chair: 4
+    table: 5
+    sofa: 6
+    cabinet: 7
+    door: 8
+    people: 9
+  # 不作为上层前景实例维护的结构类（直接写入底层稀疏背景体素图）
+  background_labels: [0, 1, 2]
+  # 动态目标类别（允许更激进的 Raycasting 残影清理）
+  dynamic_labels: [9]
+
+# 9. 输出与评测配置
+output:
+  result_dir: "./outputs/online_scannet"
+  save_ply: true
+  save_object_info: true
+  save_metrics: true
+  enable_rerun_log: false

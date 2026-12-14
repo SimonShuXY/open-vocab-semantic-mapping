@@ -1,0 +1,96 @@
+# ==============================================================================
+# 路线 B：在线单帧稀疏 LiDAR 增量精准建图配置（nuScenes v1.0-mini / SemanticKITTI）
+# 针对室外/大尺度稀疏激光单帧特点调整测距范围、体素分辨率与动态目标清理阈值
+# ==============================================================================
+
+dataset:
+  name: "semantickitti"
+  scene_dir: "./data/semantickitti/sequences/00"
+  frame_stride: 2
+  max_frames: 200
+  depth_scale: 1000.0
+  depth_pixel_stride: 1
+  simulate_sparse_beams: null
+
+perception:
+  backend: "yolo_world_sam"
+  dino_model_id: "IDEA-Research/grounding-dino-tiny"
+  sam_model_id: "facebook/sam2.1-hiera-small"
+  yolo_world_weights: "yolov8s-worldv2.pt"
+  mask_cache_dir: "./outputs/online_cache/lidar_masks"
+  box_threshold: 0.35
+  text_threshold: 0.30
+  nms_iou_threshold: 0.50
+  device: "auto"
+  use_fp16: true
+
+keyframe:
+  trans_threshold: 0.50
+  rot_threshold_deg: 5.0
+
+cleaner:
+  min_range: 0.5
+  max_range: 20.0
+  enable_ground_removal: true
+  ground_ransac_dist: 0.12
+  ground_ransac_iters: 200
+  ground_normal_cos_thresh: 0.88
+  ground_z_percentile: 30.0
+  # 稀疏 LiDAR 投影点较稀，减小掩码腐蚀半径避免把稀疏前景点全腐蚀掉
+  mask_erosion_px: 1
+  depth_mad_scale: 2.5
+  depth_min_tol: 0.35
+  cluster_voxel_size: 0.20
+  min_obs_points: 10
+  border_margin_px: 8
+
+map:
+  bg_voxel_size: 0.15
+  instance_voxel_size: 0.10
+  enable_raycasting: true
+  raycast_max_rays: 600
+  raycast_hit_log_odds: 0.85
+  raycast_miss_log_odds: -0.55
+  maintenance_interval: 15
+  merge_voxel_overlap_thresh: 0.50
+  split_min_cluster_voxels: 15
+
+association:
+  weight_geo: 0.55
+  weight_vis: 0.25
+  weight_sem: 0.20
+  voxel_neighbor_dilation: 1
+  min_match_score: 0.28
+  enable_cannot_link: true
+  cannot_link_max_mask_iou: 0.10
+  max_volume_growth_ratio: 2.0
+
+lifecycle:
+  depth_decay_alpha: 0.08
+  border_truncated_weight: 0.40
+  confirm_min_obs: 3
+  confirm_min_voxels: 10
+  confirm_min_parallax: 0.20
+  prune_tentative_age: 8
+  dynamic_free_ratio_thresh: 0.45
+
+semantics:
+  name_to_value:
+    background: 0
+    road: 1
+    building: 2
+    car: 3
+    truck: 4
+    bicycle: 5
+    pedestrian: 6
+    traffic sign: 7
+    pole: 8
+  background_labels: [0, 1, 2]
+  dynamic_labels: [3, 4, 5, 6]
+
+output:
+  result_dir: "./outputs/online_lidar"
+  save_ply: true
+  save_object_info: true
+  save_metrics: true
+  enable_rerun_log: false
