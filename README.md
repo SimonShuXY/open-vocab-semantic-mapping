@@ -209,8 +209,8 @@ python tools/color_palette.py
 
 详细的下一步双路线优化技术方案（面向公开数据集评测与双线并行分支开发）已整理至 [docs/next_stage_optimization_plan.md](docs/next_stage_optimization_plan.md)：
 
-- **路线 A（离线全局点云深度语义建图）**：基于 `ScanNet v2` / `Matterport3D` / `S3DIS`，升级法线约束 RANSAC 平面分解 + 3D Superpoints + Z-Buffer 可见性投影，构建“楼层—房间—物体”层次化 3D 场景图（CLIP/DINOv2/VLM 富属性节点 + 几何与 SoM-VLM 双阶段空间关系确认），支撑复杂多模态检索。
-- **路线 B（在线单帧点云精准增量建图）**：严格**脱离全局点云**，基于 `ScanNet v2` / `nuScenes v1.0-mini` / `SemanticKITTI`，通过单帧地面剥离与 MAD 飞点过滤、双层对象中心地图（稀疏背景体素 Raycasting + 独立实例对象池）、匈牙利匹配 + 2D 共视排斥（`cannot_link`）与贝叶斯语义更新，实现低实例粘连、高精度的在线语义建图。
+- **路线 A（离线全局点云深度语义建图）**：基于 `ScanNet v2 (20/200)` / `Replica` / `Matterport3D` / `3DSSG` / `ScanRefer & Nr3D`（及 `S3DIS` 纯几何与 `ScanNet++` 鱼眼扩展），升级法线约束 RANSAC 平面分解 + 3D Superpoints + Z-Buffer 可见性投影，构建“楼层—房间—物体”层次化 3D 场景图（CLIP/DINOv2/VLM 富属性节点 + 几何与 SoM-VLM 双阶段空间关系确认），支撑复杂多模态检索。
+- **路线 B（在线单帧点云精准增量建图）**：严格**脱离全局点云**，基于 `Replica` / `ScanNet v2`（含虚拟稀疏采样）/ `nuScenes v1.0-mini` / `SemanticKITTI`（及 `ScanNet++` 扩展），通过单帧地面剥离与 MAD 飞点过滤、双层对象中心地图（稀疏背景体素 Raycasting + 独立实例对象池）、匈牙利匹配 + 2D 共视排斥（`cannot_link`）与贝叶斯语义更新，实现低实例粘连、高精度的在线语义建图。
 
 ### 版本存档隔离与分支规范
 
