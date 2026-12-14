@@ -1,0 +1,137 @@
+# ==============================================================================
+# 路线 A：离线全局点云深度语义建图与层次化 3D 场景图配置文件
+# 适用分支：feat/offline-scene-graph
+# 特点：支持分阶段缓存与断点续跑、多数据集切换、Colab/4090/5090 无头运行
+# ==============================================================================
+
+experiment:
+  name: "track_a_scannet_scene0000"
+  # 中间产物与最终场景图输出目录（按阶段独立落盘，支持 --from-stage 断点续跑）
+  output_dir: "./outputs/track_a/scene0000_00"
+  # 是否启用阶段产物缓存（跳过已完成阶段）
+  use_cache: true
+  # 无头模式（Colab / 远程 4090 & 5090 务必保持 true）
+  headless: true
+
+# 1. 数据集配置
+dataset:
+  # 可选: "scannet" | "replica" | "matterport3d" | "s3dis" | "synthetic"
+  name: "scannet"
+  root_dir: "./data/scannet/scene0000_00"
+  scene_id: "scene0000_00"
+  # 关键帧采样步长（按帧号抽稀；配合位姿增量门槛双重降噪）
+  frame_stride: 10
+  max_frames: null
+  # 可选：ScanNet200 类别映射文件与 ScanRefer / Nr3D 检索标注路径
+  label_map_path: null
+  refer_annotations_path: null
+
+# 2. 2D 开放词汇实例分割与多模态特征提取配置（v2 免编译后端）
+perception:
+  # 可选: "hf_grounded_sam2" | "yolo_world_mobilesam" | "mock"
+  backend: "hf_grounded_sam2"
+  detector_model: "IDEA-Research/grounding-dino-base"
+  segmenter_model: "facebook/sam2.1-hiera-base-plus"
+  # 预设或 RAM++ 自动生成的开放词汇类别列表（为空时可由 RAM++ 自动发现）
+  prompt_classes:
+    - "chair"
+    - "desk"
+    - "table"
+    - "sofa"
+    - "bed"
+    - "cabinet"
+    - "bookshelf"
+    - "television"
+    - "monitor"
+    - "door"
+    - "window"
+    - "refrigerator"
+    - "lamp"
+    - "fire extinguisher"
+  box_threshold: 0.35
+  text_threshold: 0.30
+  nms_iou_threshold: 0.50
+  min_mask_area_px: 200
+  use_fp16: true
+  device: "auto"
+
+  # 多模态嵌入特征提取器（CLIP/SigLIP + DINOv2）
+  feature_backend: "siglip_dinov2"  # 可选: "siglip_dinov2" | "openclip" | "mock"
+  clip_model_name: "google/siglip-base-patch16-384"
+  dino_model_name: "facebook/dinov2-base"
+
+# 3. Stage A1：全局几何结构分解与 3D 超点配置
+stage1_geometry:
+  # 可选体素预下采样分辨率（米），控制百万级点云的几何处理耗时；null 表示不下采样
+  voxel_size: 0.02
+  normal_radius: 0.12
+  normal_max_nn: 30
+  # 法向量约束地面/天花板 RANSAC 参数
+  ground_normal_cos_thresh: 0.92     # 约 cos(23°)
+  ground_dist_thresh: 0.05           # 点到平面距离阈值（米）
+  ground_ransac_iters: 500
+  extract_ceiling: true
+  # 多平面墙体 RANSAC 参数（法线近水平 |nz| < wall_nz_max）
+  wall_nz_max: 0.25
+  wall_dist_thresh: 0.06
+  wall_min_inliers: 400
+  wall_max_planes: 12
+  # 3D Superpoints 区域生长/图分割参数
+  superpoint_k_neighbors: 16
+  superpoint_spatial_radius: 0.15
+  superpoint_normal_angle_deg: 25.0
+  superpoint_color_thresh: 0.22
+  superpoint_min_points: 20
+
+# 4. Stage A2：Z-Buffer 可见性投影与多视角超点聚类配置
+stage2_visibility:
+  # Z-Buffer Splatting 遮挡剔除参数
+  splat_radius_px: 2                 # 保守深度缓冲膨胀半径（像素）
+  depth_tolerance_m: 0.08            # 表面深度容差 δ（米）
+  min_depth_m: 0.25
+  max_depth_m: 8.0
+  mask_erosion_px: 2                 # 2D 掩码向内腐蚀像素数，抑制边缘深度跳变
+  # 超点共视亲和度图聚类参数
+  min_superpoint_cover_ratio: 0.35   # 单帧 2D 掩码至少覆盖某超点 35% 可见点才计入观测
+  affinity_merge_threshold: 0.45     # 超点合并为同一 3D 物体节点的最小亲和度
+  cannot_link_penalty: 0.60          # 同帧分属不同 2D 实例掩码时的排斥惩罚系数
+  min_object_points: 50              # 保留为正式物体节点的最少点数
+
+# 5. Stage A3：Top-K 多样性视角优选与节点多模态富化配置
+stage3_enrichment:
+  top_k_views: 4
+  # 视角综合评分权重：面积占比 + 中心度 + 非边缘截断
+  weight_coverage: 0.45
+  weight_centerness: 0.25
+  weight_non_border: 0.30
+  min_view_angle_sep_deg: 20.0       # 视角多样性约束：优先挑选夹角超过 20° 的互补观测帧
+  context_crop_scale: 1.5            # 上下文裁剪框相对紧致框的放大倍率
+  # VLM 属性卡片生成配置（enable_vlm=false 时使用基于检测类别与颜色的轻量启发式描述）
+  enable_vlm: false
+  vlm_base_url: "http://localhost:11434/v1/"
+  vlm_api_key: "ollama"
+  vlm_model: "qwen2.5vl:7b"
+
+# 6. Stage A4：房间切分与几何 + SoM-VLM 空间关系确认配置
+stage4_scene_graph:
+  # 房间切分 2D 栅格参数
+  room_grid_resolution: 0.10
+  room_min_area_m2: 2.0
+  room_erosion_radius_m: 0.45        # 形态学开运算断开窄门洞走廊的等效半径
+  # 3D 几何空间关系判定阈值
+  support_z_gap_m: 0.10              # on_top_of 上下表面高度差上限
+  support_xy_overlap_ratio: 0.45     # on_top_of 水平投影包含率下限
+  inside_containment_ratio: 0.65     # inside 3D 包裹率下限
+  near_surface_dist_m: 0.80          # next_to / near 最小表面距离上限
+  wall_attach_dist_m: 0.18           # against_wall / hanging_on 距墙面距离上限
+  under_xy_overlap_ratio: 0.30
+  # 第二阶段：共视关键帧 Set-of-Mark (SoM) VLM 关系复核
+  enable_vlm_relation_verify: false
+  save_som_images: true
+
+# 7. Stage A5：多模态混合检索引擎配置
+stage5_retrieval:
+  # 文本查询融合权重：visual_weight * cos(text, clip_vis) + (1 - visual_weight) * cos(text, text_emb)
+  visual_weight: 0.55
+  default_top_k: 5
+  enable_vlm_rerank: false
