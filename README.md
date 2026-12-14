@@ -205,12 +205,26 @@ python tools/color_palette.py
 
 ---
 
-## 后续演进方向
+## 后续演进与双路线开发规划（v2）
 
-1. **地面提取优化**：将后置高度阈值 `z <= -0.6` 升级为建图前端的**法向量约束分块 RANSAC** 或 **CSF / Patchwork++**，适配坡道、SLAM Z 轴漂移并减少约 35% 投影计算量。
-2. **分割模型提速与去粘连**：针对 GroundingDINO 多词拼接标签紊乱，改为按 Token 区间独立归类 + 跨类 NMS；分割端切换 `MobileSAM / EdgeSAM` 或升级 `YOLO-World v2` / `Grounded-SAM 2` 实现机载实时推理与跨帧实例跟踪。
-3. **跨模态融合精度升级**：采用基于深度缓冲（Z-Buffer Splatting）的可见性剔除替代 `depth > mean_d` 均值截断，并将计数投票升级为置信度与视角距离加权的贝叶斯概率融合。
-4. **层次化 3D 场景图与闭环导航**：结合已归档的实例 Top-K 代表视角与 VLM 构建“楼层—房间—物体”拓扑场景图，在 `navigation_controller` 中打通 Nav2 `NavigateToPose` 导航闭环。
+详细的下一步双路线优化技术方案（面向公开数据集评测与双线并行分支开发）已整理至 [docs/next_stage_optimization_plan.md](docs/next_stage_optimization_plan.md)：
+
+- **路线 A（离线全局点云深度语义建图）**：基于 `ScanNet v2` / `Matterport3D` / `S3DIS`，升级法线约束 RANSAC 平面分解 + 3D Superpoints + Z-Buffer 可见性投影，构建“楼层—房间—物体”层次化 3D 场景图（CLIP/DINOv2/VLM 富属性节点 + 几何与 SoM-VLM 双阶段空间关系确认），支撑复杂多模态检索。
+- **路线 B（在线单帧点云精准增量建图）**：严格**脱离全局点云**，基于 `ScanNet v2` / `nuScenes v1.0-mini` / `SemanticKITTI`，通过单帧地面剥离与 MAD 飞点过滤、双层对象中心地图（稀疏背景体素 Raycasting + 独立实例对象池）、匈牙利匹配 + 2D 共视排斥（`cannot_link`）与贝叶斯语义更新，实现低实例粘连、高精度的在线语义建图。
+
+### 版本存档隔离与分支规范
+
+为保证实习期原始基线代码完整可追溯，后续所有 v2 开发与原始代码严格隔离：
+
+- `archive/v1-internship-baseline`（及标签 `v1.0.0-internship-baseline`）：**永久冻结**的实习期原始规范化代码存档，不合入后续算法迭代。
+- `main`：主干分支，维护技术方案文档及经验证的稳定共享模块。
+- 建议并行特性分支：公共数据/评测底座 `feat/shared-datasets-eval`、离线场景图路线 `feat/offline-scene-graph`、在线单帧建图路线 `feat/online-single-frame`。
+
+如需随时切回原始实习代码基线：
+
+```bash
+git checkout v1.0.0-internship-baseline
+```
 
 ---
 
