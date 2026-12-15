@@ -21,6 +21,7 @@ perception:
   box_threshold: 0.35
   text_threshold: 0.30
   nms_iou_threshold: 0.50
+  mask_nms_iou_threshold: 0.65
   device: "auto"
   use_fp16: true
 
@@ -63,6 +64,7 @@ association:
   min_match_score: 0.28
   enable_cannot_link: true
   cannot_link_max_mask_iou: 0.10
+  cannot_link_min_votes: 2
   max_volume_growth_ratio: 2.0
 
 lifecycle:

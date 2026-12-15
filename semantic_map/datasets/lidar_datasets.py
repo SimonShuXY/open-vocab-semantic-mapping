@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
@@ -108,10 +109,57 @@ class SemanticKITTIOnlineAdapter(OnlineDatasetAdapter):
             yielded += 1
 
 
+class _LightweightNuScenesReader:
+    """零第三方依赖的 nuScenes JSON 表读取器（兼容 Python 3.13 / NumPy 2.x 环境）。
+
+    当 `nuscenes-devkit` 未安装或因旧版 `Shapely<2.0` 依赖冲突无法导入时，直接读取
+    `v1.0-mini/*.json` 元数据并构建与 `NuScenes.get()` 等价的索引表。
+    """
+
+    def __init__(self, version: str, dataroot: Path) -> None:
+        meta_dir = dataroot / version
+        if not meta_dir.is_dir():
+            raise FileNotFoundError(f"nuScenes 元数据目录不存在: {meta_dir}")
+
+        def _load(name: str) -> List[dict]:
+            p = meta_dir / f"{name}.json"
+            if not p.is_file():
+                raise FileNotFoundError(f"缺少 nuScenes 元数据文件: {p}")
+            return json.loads(p.read_text(encoding="utf-8"))
+
+        self.scene: List[dict] = _load("scene")
+        tables: Dict[str, Dict[str, dict]] = {}
+        for tname in ("sample", "sample_data", "calibrated_sensor", "ego_pose", "sensor"):
+            rows = _load(tname)
+            tables[tname] = {row["token"]: row for row in rows}
+
+        # 与官方 NuScenes.__make_reverse_index__ 一致：把关键帧 sample_data 挂载到 sample['data'][channel]
+        for s in tables["sample"].values():
+            s.setdefault("data", {})
+        for sd in tables["sample_data"].values():
+            if not sd.get("is_key_frame", False):
+                continue
+            cs = tables["calibrated_sensor"].get(sd["calibrated_sensor_token"])
+            if cs is None:
+                continue
+            sensor = tables["sensor"].get(cs["sensor_token"])
+            if sensor is None:
+                continue
+            sample = tables["sample"].get(sd["sample_token"])
+            if sample is not None:
+                sample["data"][sensor["channel"]] = sd["token"]
+
+        self._tables = tables
+
+    def get(self, table_name: str, token: str) -> dict:
+        return self._tables[table_name][token]
+
+
 class NuScenesMiniOnlineAdapter(OnlineDatasetAdapter):
     """nuScenes v1.0-mini 多目相机 + 32 线单帧稀疏 LiDAR 流式适配器。
 
-    依赖官方 `nuscenes-devkit`（延迟导入，不影响无 devkit 环境运行其他适配器）。
+    优先尝试官方 `nuscenes-devkit`；若环境未安装或遇到 Python 3.13 / Shapely 版本冲突，
+    自动无缝回退至内置零依赖 `_LightweightNuScenesReader` 直接解析 `v1.0-mini/*.json`。
     默认遍历首个场景的 `CAM_FRONT`（可扩展 6 路环视相机列表）与同步 `LIDAR_TOP` 单帧扫描。
     """
 
@@ -129,12 +177,11 @@ class NuScenesMiniOnlineAdapter(OnlineDatasetAdapter):
 
         try:
             from nuscenes.nuscenes import NuScenes
-        except ImportError as exc:
-            raise ImportError(
-                "使用 NuScenesMiniOnlineAdapter 需要安装 nuscenes-devkit: pip install nuscenes-devkit"
-            ) from exc
 
-        self.nusc = NuScenes(version=version, dataroot=str(self.dataroot), verbose=False)
+            self.nusc = NuScenes(version=version, dataroot=str(self.dataroot), verbose=False)
+        except Exception:
+            self.nusc = _LightweightNuScenesReader(version=version, dataroot=self.dataroot)
+
         scene = self.nusc.scene[self.scene_index]
         self.sample_tokens: List[str] = []
         tok = scene["first_sample_token"]

@@ -145,16 +145,21 @@ def evaluate_semantic_and_instance_map(
     aligned_sem[covered] = pred_semantics[nn_idxs[covered]]
     aligned_inst[covered] = pred_instances[nn_idxs[covered]]
 
-    # 2) 计算 3D mIoU 与 mAcc
-    ignore_set = set(ignore_labels)
+    # 2) 计算 3D mIoU 与 mAcc（遵循 ScanNet 标准协议：排除 GT 属于 ignore_labels 的未标注/词表外点）
+    ignore_set = {int(v) for v in ignore_labels}
+    if ignore_set:
+        valid_sem_mask = ~np.isin(gt.gt_semantic_labels, list(ignore_set))
+    else:
+        valid_sem_mask = np.ones(n_gt, dtype=bool)
+
     per_class_iou: Dict[int, float] = {}
     accs = []
     for cid in np.unique(gt.gt_semantic_labels):
         c_int = int(cid)
         if c_int in ignore_set:
             continue
-        gt_m = gt.gt_semantic_labels == c_int
-        pred_m = aligned_sem == c_int
+        gt_m = (gt.gt_semantic_labels == c_int) & valid_sem_mask
+        pred_m = (aligned_sem == c_int) & valid_sem_mask
         inter = int(np.count_nonzero(gt_m & pred_m))
         union = int(np.count_nonzero(gt_m | pred_m))
         if union > 0:

@@ -30,9 +30,10 @@ perception:
   yolo_world_weights: "yolov8s-worldv2.pt"
   # 可选 2D 掩码缓存目录：启用后首次推理落盘 .npz，二次调参秒级复用
   mask_cache_dir: "./outputs/online_cache/masks"
-  box_threshold: 0.35
-  text_threshold: 0.30
+  box_threshold: 0.40
+  text_threshold: 0.35
   nms_iou_threshold: 0.50
+  mask_nms_iou_threshold: 0.65
   device: "auto"
   use_fp16: true
 
@@ -59,7 +60,7 @@ cleaner:
   depth_min_tol: 0.35
   # 单帧主连通簇提取参数
   cluster_voxel_size: 0.08
-  min_obs_points: 25
+  min_obs_points: 45
   # 图像边缘截断判定留白（像素）
   border_margin_px: 8
 
@@ -76,8 +77,8 @@ map:
   raycast_miss_log_odds: -0.45
   # 周期性维护（碎片吸收 & 断层分裂）执行间隔（关键帧数）
   maintenance_interval: 15
-  merge_voxel_overlap_thresh: 0.55
-  split_min_cluster_voxels: 25
+  merge_voxel_overlap_thresh: 0.45
+  split_min_cluster_voxels: 30
 
 # 6. 多线索匈牙利关联与三重防粘连门控（Stage B4）
 association:
@@ -87,10 +88,11 @@ association:
   weight_sem: 0.20
   # 体素近邻匹配膨胀容差（格数，1 表示 27-邻域）
   voxel_neighbor_dilation: 1
-  min_match_score: 0.30
-  # 护栏 1：启用同帧 2D 共视排斥约束（Cannot-Link）
+  min_match_score: 0.28
+  # 护栏 1：启用同帧 2D 共视排斥约束（Cannot-Link），至少共视 2 帧再永久锁定防单帧双框误切
   enable_cannot_link: true
   cannot_link_max_mask_iou: 0.10
+  cannot_link_min_votes: 2
   # 护栏 2：合并体积暴增门控（防止相邻物体滚雪球粘连）
   max_volume_growth_ratio: 1.85
 
@@ -100,31 +102,41 @@ lifecycle:
   depth_decay_alpha: 0.25
   border_truncated_weight: 0.40
   # Tentative -> Confirmed 晋升门槛
-  confirm_min_obs: 3
-  confirm_min_voxels: 20
-  confirm_min_parallax: 0.08
+  confirm_min_obs: 4
+  confirm_min_voxels: 60
+  confirm_min_parallax: 0.15
   # 长时间未复现的 Tentative 鬼影清理周期（关键帧数）
   prune_tentative_age: 10
   # 动态物体残影判定阈值：实例体素被后续射线穿透为自由空间的比例超过该值即清理
   dynamic_free_ratio_thresh: 0.55
 
-# 8. 语义类别字典配置
+# 8. 语义类别字典配置（对齐 ScanNet v2 NYU40 核心室内目标类，避免未覆盖物体被强行误判为 cabinet/door）
 semantics:
   name_to_value:
     background: 0
     floor: 1
     wall: 2
-    desk: 3
-    chair: 4
-    table: 5
+    cabinet: 3
+    bed: 4
+    chair: 5
     sofa: 6
-    cabinet: 7
+    table: 7
     door: 8
-    people: 9
+    window: 9
+    bookshelf: 10
+    picture: 11
+    counter: 12
+    desk: 13
+    curtain: 14
+    refrigerator: 15
+    toilet: 16
+    sink: 17
+    bathtub: 18
+    people: 19
   # 不作为上层前景实例维护的结构类（直接写入底层稀疏背景体素图）
   background_labels: [0, 1, 2]
   # 动态目标类别（允许更激进的 Raycasting 残影清理）
-  dynamic_labels: [9]
+  dynamic_labels: [19]
 
 # 9. 输出与评测配置
 output:

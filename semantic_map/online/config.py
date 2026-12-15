@@ -51,6 +51,7 @@ class OnlinePerceptionConfig:
     box_threshold: float = 0.35
     text_threshold: float = 0.30
     nms_iou_threshold: float = 0.50
+    mask_nms_iou_threshold: float = 0.65
     device: str = "auto"
     use_fp16: bool = True
 
@@ -108,6 +109,7 @@ class AssociationConfig:
     min_match_score: float = 0.30
     enable_cannot_link: bool = True
     cannot_link_max_mask_iou: float = 0.10
+    cannot_link_min_votes: int = 2
     max_volume_growth_ratio: float = 1.85
 
 

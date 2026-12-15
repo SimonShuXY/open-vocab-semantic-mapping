@@ -165,6 +165,30 @@ def class_agnostic_nms(
     return keep
 
 
+def mask_nms_2d(
+    instances: List[InstanceMask2D], iou_threshold: float = 0.65
+) -> List[InstanceMask2D]:
+    """对 SAM 2 输出的 2D 二值掩码按置信度执行掩码级 NMS，消除嵌套/偏移框生成的重复掩码。"""
+    if len(instances) <= 1:
+        return instances
+
+    ordered = sorted(instances, key=lambda x: x.confidence, reverse=True)
+    kept: List[InstanceMask2D] = []
+    for cand in ordered:
+        suppressed = False
+        for prev in kept:
+            inter = int(np.count_nonzero(cand.mask & prev.mask))
+            if inter == 0:
+                continue
+            union = int(np.count_nonzero(cand.mask | prev.mask))
+            if (float(inter) / float(max(union, 1))) > iou_threshold:
+                suppressed = True
+                break
+        if not suppressed:
+            kept.append(cand)
+    return kept
+
+
 class BaseOnlineSegmenter(ABC):
     """在线 2D 实例分割前端抽象基类。"""
 
@@ -500,7 +524,7 @@ class HFGroundingSAMSegmenter(BaseOnlineSegmenter):
                     feature=extract_lightweight_appearance_feature(frame.rgb, m),
                 )
             )
-        return instances
+        return mask_nms_2d(instances, iou_threshold=self.cfg.mask_nms_iou_threshold)
 
 
 class YOLOWorldSAMSegmenter(BaseOnlineSegmenter):
@@ -527,9 +551,13 @@ class YOLOWorldSAMSegmenter(BaseOnlineSegmenter):
 
         self._sam2_predictor = None
         try:
+            import torch
             from sam2.sam2_image_predictor import SAM2ImagePredictor
 
-            dev = "cuda:0" if perception_cfg.device == "auto" else perception_cfg.device
+            if perception_cfg.device == "auto":
+                dev = "cuda:0" if torch.cuda.is_available() else "cpu"
+            else:
+                dev = perception_cfg.device
             self._sam2_predictor = SAM2ImagePredictor.from_pretrained(
                 perception_cfg.sam_model_id, device=dev
             )
@@ -538,8 +566,9 @@ class YOLOWorldSAMSegmenter(BaseOnlineSegmenter):
 
     def segment(self, frame: FramePacket) -> List[InstanceMask2D]:
         h, w = frame.rgb.shape[:2]
+        bgr = np.ascontiguousarray(frame.rgb[:, :, ::-1])
         res = self.detector.predict(
-            frame.rgb[:, :, ::-1],  # ultralytics 默认 BGR NumPy
+            bgr,  # ultralytics 默认 BGR 连续内存 NumPy
             conf=self.cfg.box_threshold,
             iou=self.cfg.nms_iou_threshold,
             verbose=False,
@@ -591,7 +620,7 @@ class YOLOWorldSAMSegmenter(BaseOnlineSegmenter):
                     feature=extract_lightweight_appearance_feature(frame.rgb, m),
                 )
             )
-        return instances
+        return mask_nms_2d(instances, iou_threshold=self.cfg.mask_nms_iou_threshold)
 
 
 def build_online_segmenter(
