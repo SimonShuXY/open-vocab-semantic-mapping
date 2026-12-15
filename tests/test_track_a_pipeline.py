@@ -186,7 +186,9 @@ class TestTrackAPipeline(unittest.TestCase):
                 "chair",
             )
 
-            # 6) 校验统一量化评测套件在合成场景上的精确分数
+            # 6) 校验统一量化评测套件在合成场景上的精确分数及无头可视化产物
+            self.assertTrue((Path(tmpdir) / "scene_graph_bev.png").is_file())
+            self.assertTrue((Path(tmpdir) / "object_gallery.png").is_file())
             eval_report = evaluate_scene_graph(
                 tmpdir, cfg["dataset"], feature_extractor=DeterministicMockFeatureExtractor()
             )
@@ -194,6 +196,127 @@ class TestTrackAPipeline(unittest.TestCase):
             self.assertAlmostEqual(eval_report["instance_3d"]["merge_rate"], 0.0)
             self.assertAlmostEqual(eval_report["instance_3d"]["split_rate"], 0.0)
             self.assertAlmostEqual(eval_report["referring_retrieval"]["Recall@1"], 1.0)
+
+    def test_unpack_scannet_sens_v4_and_refer_loaders(self) -> None:
+        """验证纯 Python .sens v4 抽帧解包、aggregation 实例真值及 Nr3D/Multi3DRefer 标注读取。"""
+        import struct
+        import zlib
+
+        from semantic_map.datasets.scannet import ScanNetAdapter
+        from tools.unpack_scannet_sens import unpack_sens_file
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            sens_path = root / "scene0011_00.sens"
+            w, h = 16, 12
+            rgb_dummy = np.full((h, w, 3), 120, dtype=np.uint8)
+            ok, jpg_buf = cv2.imencode(".jpg", rgb_dummy)
+            self.assertTrue(ok)
+            jpg_bytes = jpg_buf.tobytes()
+
+            depth_u16 = np.full((h, w), 1500, dtype=np.uint16)
+            depth_z = zlib.compress(depth_u16.tobytes())
+
+            # 写入合法的 ScanNet .sens v4 文件（共 4 帧，第 2 帧故意放入 -inf 无效位姿）
+            with open(sens_path, "wb") as f:
+                f.write(struct.pack("<I", 4))  # version
+                name = b"structureio"
+                f.write(struct.pack("<Q", len(name)))
+                f.write(name)
+                eye4 = np.eye(4, dtype=np.float32).tobytes()
+                f.write(eye4 * 4)  # intr/extr color & depth
+                f.write(struct.pack("<ii", 2, 1))  # JPEG + ZLIB_USHORT
+                f.write(struct.pack("<IIII", w, h, w, h))
+                f.write(struct.pack("<f", 1000.0))
+                f.write(struct.pack("<Q", 4))  # num_frames
+                for idx in range(4):
+                    pose = np.eye(4, dtype=np.float32)
+                    if idx == 2:
+                        pose[0, 3] = -np.inf
+                    else:
+                        pose[0, 3] = float(idx)
+                    f.write(pose.tobytes())
+                    f.write(struct.pack("<QQQQ", idx, idx, len(jpg_bytes), len(depth_z)))
+                    f.write(jpg_bytes)
+                    f.write(depth_z)
+
+            stats = unpack_sens_file(
+                str(sens_path), str(root), frame_stride=1, verbose=False
+            )
+            self.assertEqual(stats["total_frames"], 4)
+            self.assertEqual(stats["exported_frames"], 3)
+            self.assertEqual(stats["skipped_invalid_poses"], 1)
+            self.assertTrue((root / "color" / "0.jpg").is_file())
+            self.assertFalse((root / "color" / "2.jpg").exists())
+            read_d = cv2.imread(str(root / "depth" / "3.png"), cv2.IMREAD_UNCHANGED)
+            self.assertEqual(int(read_d[0, 0]), 1500)
+
+            # 测试 aggregation.json + segs.json 实例真值构建与 Nr3D CSV + Multi3DRefer JSON 读取
+            pts = np.array(
+                [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [2.0, 2.0, 0.0], [3.0, 3.0, 1.0]],
+                dtype=np.float64,
+            )
+            (root / "scene0011_00_vh_clean_2.0.010000.segs.json").write_text(
+                json.dumps({"segIndices": [10, 10, 20, 20]}), encoding="utf-8"
+            )
+            (root / "scene0011_00.aggregation.json").write_text(
+                json.dumps(
+                    {
+                        "segGroups": [
+                            {"objectId": 0, "label": "chair", "segments": [10]},
+                            {"objectId": 1, "label": "desk", "segments": [20]},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            nr3d_csv = root / "nr3d.csv"
+            nr3d_csv.write_text(
+                "scan_id,target_id,instance_type,utterance\n"
+                "scene0011_00,0,chair,the chair near the desk\n"
+                "scene9999_00,0,bed,other scene\n",
+                encoding="utf-8",
+            )
+            adapter_csv = ScanNetAdapter(
+                str(root), scene_id="scene0011_00", refer_annotations_path=str(nr3d_csv)
+            )
+            gt_inst = adapter_csv._load_instance_aggregation(pts)
+            self.assertEqual(gt_inst.tolist(), [1, 1, 2, 2])
+            queries_csv = adapter_csv.load_refer_queries()
+            self.assertEqual(len(queries_csv), 1)
+            self.assertEqual(queries_csv[0].target_class, "chair")
+            self.assertEqual(queries_csv[0].gt_bbox_max, [1.0, 1.0, 1.0])
+
+            m3d_json = root / "multi3drefer_val.json"
+            m3d_json.write_text(
+                json.dumps(
+                    [
+                        {
+                            "scene_id": "scene0011_00",
+                            "ann_id": 7,
+                            "object_ids": [0, 1],
+                            "object_name": "chair",
+                            "description": "the chair and desk",
+                        },
+                        {
+                            "scene_id": "scene0011_00",
+                            "ann_id": 8,
+                            "object_ids": [],
+                            "object_name": "sofa",
+                            "description": "zero target skipped",
+                        },
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            adapter_m3d = ScanNetAdapter(
+                str(root), scene_id="scene0011_00", refer_annotations_path=str(m3d_json)
+            )
+            adapter_m3d._load_instance_aggregation(pts)
+            queries_m3d = adapter_m3d.load_refer_queries()
+            self.assertEqual(len(queries_m3d), 1)
+            self.assertEqual(queries_m3d[0].gt_object_ids, [0, 1])
+            self.assertEqual(len(queries_m3d[0].gt_bboxes), 2)
 
     def test_3d_semantic_and_merge_split_metrics(self) -> None:
         """验证粘连率（merge_rate）与分裂率（split_rate）评测公式准确。"""

@@ -30,6 +30,7 @@ def create_dataset_adapter(dataset_cfg: dict) -> BaseDatasetAdapter:
             frame_stride=frame_stride,
             max_frames=max_frames,
             refer_annotations_path=dataset_cfg.get("refer_annotations_path"),
+            label_map_path=dataset_cfg.get("label_map_path"),
         )
     if name == "replica":
         return ReplicaAdapter(

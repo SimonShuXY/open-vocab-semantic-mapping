@@ -57,22 +57,35 @@ def evaluate_scene_graph(
     cache_dir = Path(scene_graph_dir) / "cache"
     pred_to_gt_node: Dict[int, int] = {}
     if gt_scene.gt_instance_labels is not None and (cache_dir / "stage2_objects.json").is_file():
+        from scipy.spatial import cKDTree
+
         stage2_raw = json.loads((cache_dir / "stage2_objects.json").read_text(encoding="utf-8"))
         geom = GeometryDecompositionResult.load(str(cache_dir))
+        pred_inst_down = np.zeros(geom.points.shape[0], dtype=np.int32)
+        for raw_obj in stage2_raw["objects"]:
+            oid = int(raw_obj["node_id"])
+            pt_idx = np.asarray(raw_obj["point_indices"], dtype=int)
+            pred_inst_down[pt_idx] = oid
+
+        # 若 Stage A1 开启了体素下采样，通过最近邻 KDTree 将预测实例标签映射回原始 GT 顶点
         if geom.points.shape[0] == gt_scene.global_points.shape[0]:
-            pred_inst = np.zeros(geom.points.shape[0], dtype=np.int32)
-            for raw_obj in stage2_raw["objects"]:
-                oid = int(raw_obj["node_id"])
-                pt_idx = np.asarray(raw_obj["point_indices"], dtype=int)
-                pred_inst[pt_idx] = oid
-                gt_hits = gt_scene.gt_instance_labels[pt_idx]
-                gt_nz = gt_hits[gt_hits > 0]
-                if gt_nz.size > 0:
-                    vals, cnts = np.unique(gt_nz, return_counts=True)
-                    pred_to_gt_node[oid] = int(vals[np.argmax(cnts)])
-            report["instance_3d"] = compute_3d_instance_metrics(
-                pred_inst, gt_scene.gt_instance_labels
-            )
+            pred_inst_gt = pred_inst_down
+        else:
+            tree = cKDTree(geom.points)
+            _, nn_idx = tree.query(gt_scene.global_points, k=1)
+            pred_inst_gt = pred_inst_down[nn_idx]
+
+        for raw_obj in stage2_raw["objects"]:
+            oid = int(raw_obj["node_id"])
+            gt_hits = gt_scene.gt_instance_labels[pred_inst_gt == oid]
+            gt_nz = gt_hits[gt_hits > 0]
+            if gt_nz.size > 0:
+                vals, cnts = np.unique(gt_nz, return_counts=True)
+                pred_to_gt_node[oid] = int(vals[np.argmax(cnts)])
+
+        report["instance_3d"] = compute_3d_instance_metrics(
+            pred_inst_gt, gt_scene.gt_instance_labels
+        )
 
     # 2) 若存在空间关系真值（如 3DSSG 或合成场景），评测关系边 Precision/Recall/F1
     if gt_scene.gt_relations and pred_to_gt_node:
@@ -95,6 +108,25 @@ def main() -> None:
     parser.add_argument("--dataset", type=str, default="scannet", help="数据集名称")
     parser.add_argument("--dataset-dir", type=str, default="", help="数据集路径")
     parser.add_argument("--scene-id", type=str, default="scene0000_00", help="场景 ID")
+    parser.add_argument(
+        "--refer-path",
+        type=str,
+        default=None,
+        help="可选：Nr3D/Sr3D CSV 或 Multi3DRefer/ScanRefer JSON 路径",
+    )
+    parser.add_argument(
+        "--label-map",
+        type=str,
+        default=None,
+        help="可选：scannetv2-labels.combined.tsv 路径",
+    )
+    parser.add_argument(
+        "--feature-backend",
+        type=str,
+        default="mock",
+        choices=["mock", "siglip_dinov2"],
+        help="检索评测使用的文本特征后端（需与建图阶段保持一致）",
+    )
     args = parser.parse_args()
 
     if args.synthetic:
@@ -107,9 +139,19 @@ def main() -> None:
     else:
         if not args.scene_graph_dir:
             raise ValueError("非 --synthetic 模式必须提供 --scene-graph-dir")
+        from semantic_map.perception.feature_extractor import create_feature_extractor
+
+        fe = create_feature_extractor({"feature_backend": args.feature_backend})
         report = evaluate_scene_graph(
             args.scene_graph_dir,
-            {"name": args.dataset, "root_dir": args.dataset_dir, "scene_id": args.scene_id},
+            {
+                "name": args.dataset,
+                "root_dir": args.dataset_dir,
+                "scene_id": args.scene_id,
+                "refer_annotations_path": args.refer_path,
+                "label_map_path": args.label_map,
+            },
+            feature_extractor=fe,
         )
 
     print(json.dumps(report, indent=2, ensure_ascii=False))

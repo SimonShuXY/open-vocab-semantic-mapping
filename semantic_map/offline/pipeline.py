@@ -28,6 +28,11 @@ from semantic_map.offline.stage2_visibility import MultiViewObjectClusterer
 from semantic_map.offline.stage3_node_enrichment import ObjectNodeEnricher
 from semantic_map.offline.stage4_scene_graph import SceneGraphBuilder
 from semantic_map.offline.stage5_retriever import MultimodalSceneGraphRetriever
+from semantic_map.offline.visualizer import (
+    export_bev_scene_graph_png,
+    export_interactive_3d_html,
+    export_object_gallery_png,
+)
 from semantic_map.perception.feature_extractor import (
     BaseFeatureExtractor,
     create_feature_extractor,
@@ -258,6 +263,16 @@ class OfflineSceneGraphPipeline:
                 som_output_dir=str(self.output_dir / "som_relations"),
             )
             sg_path, emb_path = scene_graph.save(str(self.output_dir))
+            # 自动导出无头可视化产物（BEV 俯视图、代表视角画廊、可选 Plotly 3D HTML），便于 Colab 直接预览
+            export_bev_scene_graph_png(
+                geom, scene_graph, str(self.output_dir / "scene_graph_bev.png")
+            )
+            export_object_gallery_png(
+                scene_graph, str(self.output_dir / "object_gallery.png")
+            )
+            export_interactive_3d_html(
+                geom, scene_graph, str(self.output_dir / "scene_graph_3d.html")
+            )
             timings["stage4_scene_graph"] = round(time.time() - t0, 4)
             print(
                 f"[TrackA][Stage4] 房间数={len(scene_graph.rooms)}, 物体数={len(scene_graph.objects)}, "

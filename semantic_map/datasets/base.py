@@ -57,7 +57,7 @@ class GlobalScenePacket:
 
 @dataclass
 class ReferQuerySample:
-    """复杂空间指代/多模态检索评测样本（兼容 ScanRefer / Nr3D / Sr3D）。"""
+    """复杂空间指代/多模态检索评测样本（兼容 ScanRefer / Nr3D / Sr3D / Multi3DRefer）。"""
 
     query_id: str
     scene_id: str
@@ -66,6 +66,9 @@ class ReferQuerySample:
     gt_bbox_min: Optional[List[float]] = None
     gt_bbox_max: Optional[List[float]] = None
     target_class: Optional[str] = None
+    # Multi3DRefer 支持单条查询匹配多个目标实例（0/1/多目标）
+    gt_object_ids: List[int] = field(default_factory=list)
+    gt_bboxes: List[Tuple[List[float], List[float]]] = field(default_factory=list)
 
 
 def depth_to_local_points(

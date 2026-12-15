@@ -121,6 +121,15 @@ class SigLIPDinoExtractor(BaseFeatureExtractor):
         self.clip_dim = int(getattr(self.clip_model.config, "projection_dim", 768))
         self.dino_dim = int(getattr(self.dino_model.config, "hidden_size", 768))
 
+    @staticmethod
+    def _extract_feature_tensor(out):
+        """兼容不同版本 transformers 返回 Tensor 或 BaseModelOutputWithPooling。"""
+        if hasattr(out, "pooler_output") and out.pooler_output is not None:
+            return out.pooler_output
+        if hasattr(out, "last_hidden_state"):
+            return out.last_hidden_state[:, 0, :]
+        return out
+
     def encode_image_clip(self, image_rgb: np.ndarray) -> np.ndarray:
         from PIL import Image
 
@@ -129,7 +138,8 @@ class SigLIPDinoExtractor(BaseFeatureExtractor):
             images=Image.fromarray(image_rgb), return_tensors="pt"
         ).to(self.device)
         with torch.no_grad():
-            feats = self.clip_model.get_image_features(**inputs)[0].cpu().numpy()
+            raw = self.clip_model.get_image_features(**inputs)
+            feats = self._extract_feature_tensor(raw)[0].detach().cpu().numpy()
         return l2_normalize(feats)
 
     def encode_text_clip(self, text: str) -> np.ndarray:
@@ -138,7 +148,8 @@ class SigLIPDinoExtractor(BaseFeatureExtractor):
             text=[text], padding="max_length", truncation=True, return_tensors="pt"
         ).to(self.device)
         with torch.no_grad():
-            feats = self.clip_model.get_text_features(**inputs)[0].cpu().numpy()
+            raw = self.clip_model.get_text_features(**inputs)
+            feats = self._extract_feature_tensor(raw)[0].detach().cpu().numpy()
         return l2_normalize(feats)
 
     def encode_image_dino(self, image_rgb: np.ndarray) -> np.ndarray:

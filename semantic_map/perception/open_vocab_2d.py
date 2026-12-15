@@ -191,6 +191,7 @@ class HFGroundedSAM2Segmenter(BaseOpenVocabSegmenter):
         return text if text else None
 
     def segment_frame(self, frame: FramePacket) -> List[Mask2DInstance]:
+        import inspect
         from PIL import Image
 
         torch = self._torch
@@ -202,21 +203,34 @@ class HFGroundedSAM2Segmenter(BaseOpenVocabSegmenter):
             images=pil_img, text=self.text_prompt, return_tensors="pt"
         ).to(self.device)
 
-        amp_enabled = self.use_fp16 and self.device.startswith("cuda")
-        with torch.no_grad(), torch.amp.autocast("cuda", enabled=amp_enabled):
+        # T4 上 GroundingDINO 使用 FP16 偶发 NaN，支持 BF16 时优先用 BF16，否则安全使用 FP32
+        use_bf16 = (
+            self.use_fp16
+            and self.device.startswith("cuda")
+            and torch.cuda.is_bf16_supported()
+        )
+        with torch.no_grad(), torch.amp.autocast(
+            "cuda", dtype=torch.bfloat16, enabled=use_bf16
+        ):
             outputs = self.det_model(**inputs)
 
-        det = self.det_processor.post_process_grounded_object_detection(
-            outputs,
-            inputs.input_ids,
-            box_threshold=self.box_threshold,
-            text_threshold=self.text_threshold,
-            target_sizes=[(h, w)],
-        )[0]
+        # 兼容 transformers 旧版 (box_threshold) 与 4.49+ 新版 (threshold) 参数签名
+        pp_fn = self.det_processor.post_process_grounded_object_detection
+        pp_params = inspect.signature(pp_fn).parameters
+        pp_kwargs = {
+            "text_threshold": self.text_threshold,
+            "target_sizes": [(h, w)],
+        }
+        if "threshold" in pp_params and "box_threshold" not in pp_params:
+            pp_kwargs["threshold"] = self.box_threshold
+        else:
+            pp_kwargs["box_threshold"] = self.box_threshold
+
+        det = pp_fn(outputs, inputs.input_ids, **pp_kwargs)[0]
 
         raw_boxes = det["boxes"].cpu().numpy().tolist()
         raw_scores = det["scores"].cpu().numpy().tolist()
-        raw_labels = det["labels"]
+        raw_labels = det.get("text_labels") or det.get("labels", [])
         if not raw_boxes:
             return []
 
@@ -232,16 +246,20 @@ class HFGroundedSAM2Segmenter(BaseOpenVocabSegmenter):
         if self._use_sam2_pkg:
             self.sam2_predictor.set_image(rgb)
             box_arr = np.array(boxes_kept, dtype=np.float32)
-            with torch.no_grad(), torch.amp.autocast("cuda", enabled=amp_enabled):
+            with torch.no_grad(), torch.amp.autocast(
+                "cuda", dtype=torch.bfloat16, enabled=use_bf16
+            ):
                 masks_pred, _, _ = self.sam2_predictor.predict(
                     box=box_arr, multimask_output=False
                 )
             if masks_pred.ndim == 3:
                 masks_pred = masks_pred[None, ...]
-            masks_list = [m[0].astype(bool) for m in masks_pred]
+            masks_list = [np.squeeze(m).astype(bool) for m in masks_pred]
         else:
+            # SamProcessor 要求内层坐标为纯 list 而非 tuple
+            input_boxes_list = [[list(b) for b in boxes_kept]]
             sam_inputs = self.sam_processor(
-                pil_img, input_boxes=[boxes_kept], return_tensors="pt"
+                pil_img, input_boxes=input_boxes_list, return_tensors="pt"
             ).to(self.device)
             with torch.no_grad():
                 sam_out = self.sam_model(**sam_inputs, multimask_output=False)
@@ -250,7 +268,7 @@ class HFGroundedSAM2Segmenter(BaseOpenVocabSegmenter):
                 sam_inputs["original_sizes"].cpu(),
                 sam_inputs["reshaped_input_sizes"].cpu(),
             )[0]
-            masks_list = [m[0].numpy().astype(bool) for m in post_masks]
+            masks_list = [(np.squeeze(m.numpy()) > 0) for m in post_masks]
 
         instances: List[Mask2DInstance] = []
         inst_id = 1

@@ -85,6 +85,12 @@ def compute_referring_metrics(
             continue
 
         def _is_match(res, tau: float) -> bool:
+            # Multi3DRefer 支持单条查询对应多个合法 GT 框，命中任一即算匹配
+            if q.gt_bboxes:
+                return any(
+                    compute_bbox3d_iou(res.bbox_min, res.bbox_max, bmin, bmax) >= tau
+                    for bmin, bmax in q.gt_bboxes
+                )
             if q.gt_bbox_min is not None and q.gt_bbox_max is not None:
                 return compute_bbox3d_iou(
                     res.bbox_min, res.bbox_max, q.gt_bbox_min, q.gt_bbox_max
