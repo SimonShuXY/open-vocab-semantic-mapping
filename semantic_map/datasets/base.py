@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -171,7 +171,11 @@ class OnlineDatasetAdapter(ABC):
     ) -> Iterator[FramePacket]:
         """按时间顺序逐帧产出 `FramePacket`（绝不暴露全局点云）。"""
 
-    def load_eval_ground_truth(self) -> Optional[EvaluationGroundTruth]:
+    def load_eval_ground_truth(
+        self,
+        target_name_to_value: Optional[Dict[str, int]] = None,
+        background_labels: Sequence[int] = (0, 1, 2),
+    ) -> Optional[EvaluationGroundTruth]:
         """仅在离线定量评测阶段调用，返回场景全局真值点云与标注。"""
         return None
 
@@ -416,7 +420,11 @@ class SyntheticAdjacentChairsDataset(OnlineDatasetAdapter):
             yield self._render_frame(idx)
             yielded += 1
 
-    def load_eval_ground_truth(self) -> EvaluationGroundTruth:
+    def load_eval_ground_truth(
+        self,
+        target_name_to_value: Optional[Dict[str, int]] = None,
+        background_labels: Sequence[int] = (0, 1, 2),
+    ) -> EvaluationGroundTruth:
         """返回静态场景真值（不含已离开的动态行人，用于检验动态残影是否被彻底清除）。"""
         return EvaluationGroundTruth(
             gt_points=self._static_pts.copy(),

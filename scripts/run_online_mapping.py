@@ -127,7 +127,10 @@ def main() -> None:
 
     # 3) 可选离线量化评测（仅评测器读取 GT，建图过程完全不可见）
     if args.evaluate:
-        gt = dataset.load_eval_ground_truth()
+        gt = dataset.load_eval_ground_truth(
+            target_name_to_value=cfg.semantics.name_to_value,
+            background_labels=cfg.semantics.background_labels,
+        )
         if gt is None:
             print("[Eval] 当前数据集未提供离线评测真值，跳过定量评测。")
             return
